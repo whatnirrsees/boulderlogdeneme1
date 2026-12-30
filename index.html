@@ -1,0 +1,1665 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>BoulderLog — Sector Map & Attempt Tracker</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    * { font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; -webkit-tap-highlight-color: transparent; }
+    body { background: #0b0f14; color: #f1f5f9; overflow-x: hidden; }
+    .svg-sector {
+      cursor: pointer;
+      transition: opacity 0.15s ease, transform 0.15s ease;
+      transform-box: fill-box;
+      transform-origin: center;
+    }
+    .svg-sector:hover .sector-shape {
+      filter: url(#glow);
+      fill-opacity: 0.42;
+      stroke-width: 2.6;
+    }
+    .svg-sector:active .sector-shape {
+      fill-opacity: 0.58;
+    }
+    .svg-sector.active-sector .sector-shape {
+      stroke-width: 2.8;
+      fill-opacity: 0.44;
+    }
+    .action-btn {
+      transition: transform 0.08s ease, filter 0.12s ease;
+      touch-action: manipulation;
+      user-select: none;
+    }
+    .action-btn:active { transform: scale(0.93); filter: brightness(1.1); }
+    .color-swatch { transition: transform 0.12s ease, box-shadow 0.12s ease; }
+    .color-swatch:active { transform: scale(0.92); }
+    .color-swatch.selected {
+      box-shadow: 0 0 0 2px #0b0f14, 0 0 0 4px #f8fafc;
+      transform: scale(1.06);
+    }
+    .grade-btn.selected {
+      background: #f8fafc;
+      color: #0b0f14;
+      border-color: #f8fafc;
+      box-shadow: 0 0 16px rgba(248,250,252,0.22);
+    }
+    .tab-btn.active {
+      color: #f8fafc;
+    }
+    .tab-btn.active .tab-indicator {
+      opacity: 1;
+      transform: scaleX(1);
+    }
+    .tab-indicator {
+      opacity: 0;
+      transform: scaleX(0.4);
+      transition: opacity 0.18s ease, transform 0.18s ease;
+    }
+    .gym-grid-bg {
+      background-color: #111821;
+      background-image:
+        radial-gradient(rgba(148,163,184,0.11) 1px, transparent 1px);
+      background-size: 18px 18px;
+    }
+    @keyframes popIn {
+      0% { transform: scale(0.7); opacity: 0; }
+      100% { transform: scale(1); opacity: 1; }
+    }
+    .pop-in { animation: popIn 0.16s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+    /* Thin dark scrollbar */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #0b0f14; }
+    ::-webkit-scrollbar-thumb { background: #263142; border-radius: 999px; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+  <!-- Top Header -->
+  <header class="sticky top-0 z-30 bg-[#0b0f14]/90 backdrop-blur-md border-b border-slate-800/80">
+    <div class="max-w-4xl mx-auto px-4 h-14 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-amber-400 to-orange-600 flex items-center justify-center shadow-lg shadow-orange-500/20 shrink-0">
+          <i data-lucide="mountain" class="w-4 h-4 text-slate-950 stroke-[2.5]"></i>
+        </div>
+        <div class="min-w-0">
+          <h1 class="text-sm font-bold tracking-tight text-slate-100 leading-tight truncate">BoulderLog</h1>
+          <p id="headerSubtitle" class="text-[11px] text-slate-400 leading-tight truncate">Tap a sector to log</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2 shrink-0">
+        <div class="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-800/80 border border-slate-700/70 text-[11px] font-medium text-slate-200">
+          <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+          <span id="todayChip">Today: 0 routes · 0 att</span>
+        </div>
+        <button id="openSyncBtn" title="Google Sheets Auto-Sync" class="h-8 px-2.5 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-700/80 text-xs font-medium text-slate-200 flex items-center gap-1.5 transition">
+          <span id="syncDot" class="w-2 h-2 rounded-full bg-slate-500"></span>
+          <span class="hidden sm:inline">Sheet Sync</span>
+          <span class="sm:hidden">Sync</span>
+        </button>
+        <button id="exportQuickBtn" title="Export for Google Sheets" class="h-8 px-2.5 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-700/80 text-xs font-medium text-slate-200 flex items-center gap-1.5 transition">
+          <i data-lucide="sheet" class="w-3.5 h-3.5 text-emerald-400"></i>
+          <span class="hidden sm:inline">Export</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content Area -->
+  <main class="flex-1 max-w-4xl w-full mx-auto px-4 pt-4 pb-24">
+
+    <!-- ==================== VIEW 1: SECTOR MAP ==================== -->
+    <section id="view-map" class="space-y-4">
+      <!-- Today strip for mobile -->
+      <div class="flex items-center justify-between gap-2 bg-slate-900/90 border border-slate-800 rounded-2xl px-4 py-3">
+        <div>
+          <div class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">Today's Session</div>
+          <div class="flex items-baseline gap-3 mt-0.5">
+            <span class="text-lg font-bold text-slate-100"><span id="statTodayRoutes">0</span> <span class="text-xs font-medium text-slate-400">routes</span></span>
+            <span class="text-lg font-bold text-amber-400"><span id="statTodayAttempts">0</span> <span class="text-xs font-medium text-slate-400">attempts</span></span>
+            <span class="text-sm font-semibold text-emerald-400"><span id="statTodayFlashes">0</span> <span class="text-[11px] font-medium text-slate-400">flashes</span></span>
+          </div>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button id="toggleEditMapBtn" class="hidden px-2.5 py-1.5 rounded-lg text-[11px] font-medium border border-slate-700 bg-slate-800/80 hover:bg-slate-700 text-slate-300 flex items-center gap-1">
+            <i data-lucide="move" class="w-3 h-3"></i>
+            <span>Edit Map</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Active route reminder banner if user left mid-route -->
+      <div id="activeRouteBanner" class="hidden bg-amber-500/10 border border-amber-500/40 rounded-2xl px-4 py-2.5 flex items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <span class="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse shrink-0"></span>
+          <div class="text-xs text-amber-200 truncate">
+            Active: <span id="bannerSector" class="font-bold uppercase"></span> · Grade <span id="bannerGrade" class="font-bold"></span> · <span id="bannerSeq" class="font-mono font-bold"></span>
+          </div>
+        </div>
+        <button id="resumeActiveBtn" class="shrink-0 px-3 py-1 rounded-lg bg-amber-400 text-slate-950 text-xs font-bold">Resume</button>
+      </div>
+
+      <!-- Interactive Gym Floor Map -->
+      <div class="bg-slate-900/80 border border-slate-800 rounded-3xl p-3.5 sm:p-5 shadow-2xl space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <i data-lucide="map" class="w-4 h-4 text-sky-400"></i>
+            <span class="text-xs font-bold uppercase tracking-wider text-slate-300">Gym Sector Map</span>
+          </div>
+          <span id="mapHint" class="text-[11px] text-slate-400">Tap a zone to start climbing</span>
+        </div>
+
+                <!-- Custom Vector Gym Floor Map -->
+        <div id="gymMapCanvas" class="gym-grid-bg relative w-full max-w-sm mx-auto rounded-2xl overflow-hidden border border-slate-700/70 shadow-2xl p-2 sm:p-3">
+          <svg id="gymFloorSvg" viewBox="0 0 360 480" class="w-full h-auto block select-none" role="img" aria-label="Interactive climbing gym sector map">
+            <defs>
+              <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+                <feGaussianBlur stdDeviation="3.5" result="blur" />
+                <feMerge>
+                  <feMergeNode in="blur" />
+                  <feMergeNode in="SourceGraphic" />
+                </feMerge>
+              </filter>
+            </defs>
+
+            <!-- Subtle fall-zone mat outlines (dashed) matching the gym geometry -->
+            <path d="M 96 34 L 166 34 L 166 56 L 210 88 L 210 132 L 154 156 L 146 172 L 244 188 L 244 218 L 196 226 L 196 310 L 214 316 L 214 454 L 192 454 L 184 374 L 184 314 L 156 300 L 156 218 L 96 218 Z"
+              fill="rgba(15, 23, 42, 0.45)" stroke="rgba(148, 163, 184, 0.22)" stroke-width="1.5" stroke-dasharray="4 4" stroke-linejoin="round" />
+
+            <!-- Non-climbing architectural wall: FITNESS (Upper Right) -->
+            <g opacity="0.72">
+              <path d="M 244 30 L 284 30 L 284 190 L 244 182 Z"
+                fill="#1e293b" stroke="#334155" stroke-width="1.5" stroke-linejoin="round" />
+              <line x1="252" y1="60" x2="276" y2="60" stroke="#334155" stroke-width="1" />
+              <line x1="252" y1="100" x2="276" y2="100" stroke="#334155" stroke-width="1" />
+              <line x1="252" y1="140" x2="276" y2="140" stroke="#334155" stroke-width="1" />
+              <text x="294" y="114" fill="#64748b" font-size="10" font-weight="700" letter-spacing="1.6">FITNESS</text>
+            </g>
+
+            <!-- Central freestanding pillar below KORIDOR (architectural context) -->
+            <rect x="172" y="314" width="22" height="106" rx="3" fill="#1e293b" stroke="#334155" stroke-width="1.2" opacity="0.8" />
+
+            <!-- Interactive Sector Polygons injected by JS -->
+            <g id="svgSectorsLayer"></g>
+          </svg>
+        </div>
+
+        <!-- Other / Unmapped Sectors (e.g. BABY from log or custom zones) -->
+        <div class="pt-2 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-1.5" id="extraSectorsRow"></div>
+          <button id="addSectorBtn" class="text-[11px] text-sky-400 hover:text-sky-300 font-semibold flex items-center gap-1 shrink-0">
+            <i data-lucide="plus" class="w-3.5 h-3.5"></i> Add Sector
+          </button>
+        </div>
+      </div>
+
+      <!-- Recent 3 Logged Routes Quick Preview -->
+      <div class="bg-slate-900/70 border border-slate-800/80 rounded-2xl p-3.5">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-xs font-semibold text-slate-300">Latest Logged Routes</span>
+          <button data-goto="log" class="goto-btn text-[11px] font-semibold text-sky-400 hover:text-sky-300">View all →</button>
+        </div>
+        <div id="recentRoutesList" class="space-y-1.5"></div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 2: SECTOR LOGGER ==================== -->
+    <section id="view-sector" class="hidden space-y-3.5">
+      <!-- Sector Top Bar -->
+      <div class="flex items-center justify-between gap-2">
+        <button id="backToMapBtn" class="h-9 px-3 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 flex items-center gap-1.5">
+          <i data-lucide="arrow-left" class="w-4 h-4"></i>
+          <span>Map</span>
+        </button>
+
+        <div id="activeSectorBadge" class="flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700">
+          <span id="activeSectorDot" class="w-2.5 h-2.5 rounded-full bg-amber-400"></span>
+          <span id="activeSectorName" class="text-sm font-extrabold uppercase tracking-wide text-slate-100">SECTOR</span>
+        </div>
+
+        <button id="resetAttemptBtn" title="Clear current attempt" class="h-9 px-3 rounded-xl bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-300 flex items-center gap-1">
+          <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
+          <span class="hidden sm:inline">Reset</span>
+        </button>
+      </div>
+
+      <!-- Grade & Hold Color Panel -->
+      <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-3.5 space-y-3.5">
+        <!-- Grade -->
+        <div>
+          <div class="flex items-center justify-between mb-2">
+            <label class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Grade</label>
+            <span id="selectedGradeLabel" class="text-xs font-bold text-slate-200">Grade 2</span>
+          </div>
+          <div id="gradeGrid" class="grid grid-cols-8 gap-1.5"></div>
+        </div>
+
+        <!-- Hold Color -->
+        <div>
+          <div class="flex items-center justify-between mb-2">
+            <label class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Hold Color</label>
+            <span id="selectedColorLabel" class="text-xs font-bold text-slate-200">Turuncu (tur)</span>
+          </div>
+          <div id="colorGrid" class="grid grid-cols-5 sm:grid-cols-9 gap-2"></div>
+        </div>
+
+        <!-- Optional description -->
+        <div>
+          <input id="routeDescription" type="text" placeholder="Optional note (e.g. crimpy overhang, heel hook...)"
+            class="w-full h-9 px-3 rounded-xl bg-slate-950/70 border border-slate-800 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-sky-500/70" />
+        </div>
+      </div>
+
+      <!-- Live Attempt & Timestamp Readout Card -->
+      <div class="bg-slate-900 border border-slate-700/80 rounded-2xl p-4 space-y-3 shadow-inner">
+        <div class="grid grid-cols-3 gap-2 text-center">
+          <div class="bg-slate-950/80 border border-slate-800 rounded-xl py-2 px-1">
+            <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">First X</div>
+            <div id="readoutFirstX" class="text-base sm:text-lg font-mono font-bold text-rose-400 mt-0.5">--:--</div>
+          </div>
+          <div class="bg-slate-950/80 border border-slate-800 rounded-xl py-2 px-1">
+            <div id="readoutEndLabel" class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">T / G Time</div>
+            <div id="readoutEndTime" class="text-base sm:text-lg font-mono font-bold text-emerald-400 mt-0.5">--:--</div>
+          </div>
+          <div class="bg-slate-950/80 border border-slate-800 rounded-xl py-2 px-1">
+            <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Total Att</div>
+            <div id="readoutTotal" class="text-base sm:text-lg font-mono font-bold text-slate-100 mt-0.5">0</div>
+          </div>
+        </div>
+
+        <!-- Sequence Pill Stream -->
+        <div class="flex items-center justify-between gap-2 bg-slate-950/60 border border-slate-800/80 rounded-xl px-3 py-2 min-h-[44px]">
+          <div id="sequencePills" class="flex flex-wrap items-center gap-1.5 flex-1">
+            <span class="text-xs text-slate-500">Tap X, T, or G to record attempt timestamp…</span>
+          </div>
+          <button id="undoTapBtn" disabled class="shrink-0 h-7 px-2 rounded-lg bg-slate-800 disabled:opacity-30 hover:bg-slate-700 text-[11px] font-semibold text-slate-200 flex items-center gap-1">
+            <i data-lucide="undo-2" class="w-3 h-3"></i> Undo
+          </button>
+        </div>
+
+        <!-- Exact Sheet Formula Preview -->
+        <div class="flex items-center justify-between text-[11px] text-slate-400">
+          <span>Sheet code: <code id="sheetCodePreview" class="text-slate-200 font-mono font-semibold">—</code></span>
+          <span>Status: <span id="sheetStatusPreview" class="font-bold text-slate-300">—</span></span>
+        </div>
+      </div>
+
+      <!-- The 3 BIG Action Buttons: X, T, G -->
+      <div class="grid grid-cols-3 gap-3 pt-1">
+        <button id="btnX" class="action-btn h-28 sm:h-32 rounded-3xl bg-gradient-to-b from-rose-500 to-rose-700 border-2 border-rose-400/50 shadow-lg shadow-rose-900/40 flex flex-col items-center justify-center gap-1 text-white">
+          <span class="text-4xl sm:text-5xl font-black leading-none tracking-tight">X</span>
+          <span class="text-[11px] font-bold uppercase tracking-wider text-rose-100/90">Attempt / Fall</span>
+        </button>
+
+        <button id="btnT" class="action-btn h-28 sm:h-32 rounded-3xl bg-gradient-to-b from-emerald-500 to-emerald-700 border-2 border-emerald-300/60 shadow-lg shadow-emerald-900/40 flex flex-col items-center justify-center gap-1 text-white">
+          <span class="text-4xl sm:text-5xl font-black leading-none tracking-tight">T</span>
+          <span id="btnTSub" class="text-[11px] font-bold uppercase tracking-wider text-emerald-100/90">Flash / Top</span>
+        </button>
+
+        <button id="btnG" class="action-btn h-28 sm:h-32 rounded-3xl bg-gradient-to-b from-amber-500 to-amber-700 border-2 border-amber-300/60 shadow-lg shadow-amber-900/40 flex flex-col items-center justify-center gap-1 text-slate-950">
+          <span class="text-4xl sm:text-5xl font-black leading-none tracking-tight">G</span>
+          <span class="text-[11px] font-bold uppercase tracking-wider text-amber-950/85">Give Up</span>
+        </button>
+      </div>
+
+      <!-- Last saved route summary in this sector -->
+      <div class="bg-slate-900/70 border border-slate-800/80 rounded-2xl p-3.5">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-xs font-semibold text-slate-300">History in <span id="sectorHistoryTitle" class="uppercase text-sky-400"></span></span>
+          <span id="sectorHistoryCount" class="text-[11px] text-slate-400">0 routes</span>
+        </div>
+        <div id="sectorHistoryList" class="space-y-1.5 max-h-48 overflow-y-auto pr-1"></div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 3: LOG TABLE (SHEETS FORMAT) ==================== -->
+    <section id="view-log" class="hidden space-y-3.5">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 class="text-base font-bold text-slate-100">Exercise Log</h2>
+          <p class="text-xs text-slate-400">Exact Google Sheets column structure · <span id="totalRowsCount">0</span> routes</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="copyTsvBtn" class="h-8 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 flex items-center gap-1.5">
+            <i data-lucide="clipboard-copy" class="w-3.5 h-3.5 text-sky-400"></i>
+            <span>Copy for Sheets</span>
+          </button>
+          <button id="downloadCsvBtn" class="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white flex items-center gap-1.5">
+            <i data-lucide="download" class="w-3.5 h-3.5"></i>
+            <span>CSV</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Filters -->
+      <div class="flex flex-wrap items-center gap-2">
+        <select id="filterDate" class="h-8 px-2.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-200 focus:outline-none focus:border-sky-500">
+          <option value="all">All dates</option>
+        </select>
+        <select id="filterSector" class="h-8 px-2.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-200 focus:outline-none focus:border-sky-500">
+          <option value="all">All sectors</option>
+        </select>
+        <select id="filterTop" class="h-8 px-2.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-200 focus:outline-none focus:border-sky-500">
+          <option value="all">All outcomes</option>
+          <option value="f">f (Flash)</option>
+          <option value="t">t (Top)</option>
+          <option value="g">g (Give up)</option>
+        </select>
+      </div>
+
+      <!-- Data Table -->
+      <div class="bg-slate-900/90 border border-slate-800 rounded-2xl overflow-hidden">
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-xs whitespace-nowrap">
+            <thead class="bg-slate-950/90 text-slate-400 uppercase text-[10px] tracking-wider border-b border-slate-800">
+              <tr>
+                <th class="px-3 py-2.5">Date</th>
+                <th class="px-3 py-2.5">Time</th>
+                <th class="px-2 py-2.5 text-center">#</th>
+                <th class="px-3 py-2.5">Sector</th>
+                <th class="px-2 py-2.5 text-center">Grd</th>
+                <th class="px-3 py-2.5">Color</th>
+                <th class="px-3 py-2.5">Attempts</th>
+                <th class="px-2 py-2.5 text-center">Tot</th>
+                <th class="px-2 py-2.5 text-center">TOP?</th>
+                <th class="px-2 py-2.5 text-center">#/Day</th>
+                <th class="px-3 py-2.5">Note</th>
+                <th class="px-2 py-2.5 text-center">Del</th>
+              </tr>
+            </thead>
+            <tbody id="logTableBody" class="divide-y divide-slate-800/70"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="flex items-center justify-between text-[11px] text-slate-500 px-1">
+        <span>Data saved automatically in this browser.</span>
+        <button id="restoreSampleBtn" class="text-slate-400 hover:text-slate-200 underline">Restore original sheet data</button>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 4: STATS ==================== -->
+    <section id="view-stats" class="hidden space-y-4">
+      <div>
+        <h2 class="text-base font-bold text-slate-100">Progress &amp; Stats</h2>
+        <p class="text-xs text-slate-400">Calculated directly from your logged sessions</p>
+      </div>
+
+      <!-- KPI Row -->
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+        <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-3.5">
+          <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Total Routes</div>
+          <div id="kpiRoutes" class="text-2xl font-extrabold text-slate-100 mt-1">0</div>
+        </div>
+        <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-3.5">
+          <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Total Attempts</div>
+          <div id="kpiAttempts" class="text-2xl font-extrabold text-amber-400 mt-1">0</div>
+        </div>
+        <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-3.5">
+          <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Flash Rate</div>
+          <div id="kpiFlashRate" class="text-2xl font-extrabold text-emerald-400 mt-1">0%</div>
+        </div>
+        <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-3.5">
+          <div class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Send Rate (f+t)</div>
+          <div id="kpiSendRate" class="text-2xl font-extrabold text-sky-400 mt-1">0%</div>
+        </div>
+      </div>
+
+      <!-- Charts -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+        <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4">
+          <h3 class="text-xs font-bold uppercase tracking-wider text-slate-300 mb-3">Routes by Outcome</h3>
+          <div class="relative h-60">
+            <canvas id="outcomeChart"></canvas>
+          </div>
+        </div>
+        <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4">
+          <h3 class="text-xs font-bold uppercase tracking-wider text-slate-300 mb-3">Routes by Sector</h3>
+          <div class="relative h-60">
+            <canvas id="sectorChart"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-4">
+        <h3 class="text-xs font-bold uppercase tracking-wider text-slate-300 mb-3">Daily Attempts Trend</h3>
+        <div class="relative h-56">
+          <canvas id="dailyChart"></canvas>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Bottom Mobile Tab Bar -->
+  <nav class="fixed bottom-0 left-0 right-0 z-30 bg-[#0b0f14]/95 backdrop-blur-md border-t border-slate-800/90 pb-[env(safe-area-inset-bottom)]">
+    <div class="max-w-4xl mx-auto grid grid-cols-3 h-16">
+      <button data-tab="map" class="tab-btn active flex flex-col items-center justify-center gap-1 text-slate-400 relative">
+        <span class="tab-indicator absolute top-0 w-10 h-0.5 rounded-full bg-amber-400"></span>
+        <i data-lucide="map" class="w-5 h-5"></i>
+        <span class="text-[11px] font-semibold">Map</span>
+      </button>
+      <button data-tab="log" class="tab-btn flex flex-col items-center justify-center gap-1 text-slate-400 relative">
+        <span class="tab-indicator absolute top-0 w-10 h-0.5 rounded-full bg-sky-400"></span>
+        <i data-lucide="table-2" class="w-5 h-5"></i>
+        <span class="text-[11px] font-semibold">Log</span>
+      </button>
+      <button data-tab="stats" class="tab-btn flex flex-col items-center justify-center gap-1 text-slate-400 relative">
+        <span class="tab-indicator absolute top-0 w-10 h-0.5 rounded-full bg-emerald-400"></span>
+        <i data-lucide="bar-chart-3" class="w-5 h-5"></i>
+        <span class="text-[11px] font-semibold">Stats</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- Modal: Add Sector -->
+  <div id="addSectorModal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-sm p-5 space-y-4 shadow-2xl">
+      <div class="flex items-center justify-between">
+        <h3 class="text-sm font-bold text-slate-100">Add Gym Sector</h3>
+        <button id="closeAddSectorBtn" class="text-slate-400 hover:text-slate-200"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="space-y-3">
+        <div>
+          <label class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold block mb-1">Sector Name</label>
+          <input id="newSectorName" type="text" placeholder="e.g. cave, slab, moonboard" class="w-full h-10 px-3 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-100 focus:outline-none focus:border-sky-500" />
+        </div>
+        <div>
+          <label class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold block mb-1">Accent Color</label>
+          <div id="newSectorColors" class="flex flex-wrap gap-2"></div>
+        </div>
+      </div>
+      <div class="flex justify-end gap-2 pt-1">
+        <button id="cancelAddSectorBtn" class="px-3.5 py-2 rounded-xl bg-slate-800 text-xs font-semibold text-slate-300">Cancel</button>
+        <button id="confirmAddSectorBtn" class="px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-xs font-bold text-slate-950">Add Zone</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Delete / Restore confirmation -->
+  <div id="confirmModal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-xs p-5 space-y-4 shadow-2xl">
+      <h3 id="confirmTitle" class="text-sm font-bold text-slate-100">Confirm</h3>
+      <p id="confirmBody" class="text-xs text-slate-400 leading-relaxed"></p>
+      <div class="flex justify-end gap-2">
+        <button id="confirmCancelBtn" class="px-3.5 py-2 rounded-xl bg-slate-800 text-xs font-semibold text-slate-300">Cancel</button>
+        <button id="confirmOkBtn" class="px-4 py-2 rounded-xl bg-rose-500 hover:bg-rose-400 text-xs font-bold text-white">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Google Sheets Auto-Sync -->
+  <div id="syncModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <i data-lucide="cloud" class="w-4 h-4 text-emerald-400"></i>
+          <h3 class="text-sm font-bold text-slate-100">Google Sheets Auto-Sync</h3>
+        </div>
+        <button id="closeSyncModalBtn" class="text-slate-400 hover:text-slate-200"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+
+      <p class="text-xs text-slate-400 leading-relaxed">
+        Paste your deployed Google Apps Script Web App URL below. Every time you press <strong class="text-slate-200">T</strong> or <strong class="text-slate-200">G</strong>, the route saves locally and appends straight to your sheet.
+      </p>
+
+      <div class="space-y-2">
+        <label class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold block">Apps Script Web App URL</label>
+        <input id="sheetUrlInput" type="url" placeholder="https://script.google.com/macros/s/.../exec"
+          class="w-full h-10 px-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-emerald-500" />
+        <div id="syncStatusText" class="text-[11px] text-slate-400">Status: Not connected</div>
+      </div>
+
+      <div class="flex flex-wrap gap-2">
+        <button id="saveSyncUrlBtn" class="flex-1 h-9 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-xs font-bold text-slate-950">Save &amp; Connect</button>
+        <button id="pullFromSheetBtn" class="h-9 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-slate-200 flex items-center gap-1.5">
+          <i data-lucide="download-cloud" class="w-3.5 h-3.5 text-sky-400"></i> Pull
+        </button>
+        <button id="pushPendingBtn" class="hidden h-9 px-3 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 text-xs font-semibold text-amber-300">Retry Pending</button>
+      </div>
+
+      <div class="pt-3 border-t border-slate-800 space-y-2">
+        <div class="flex items-center justify-between">
+          <span class="text-[11px] font-semibold text-slate-300">Apps Script Code (Code.gs)</span>
+          <button id="copyAppsScriptBtn" class="text-[11px] font-semibold text-sky-400 hover:text-sky-300 flex items-center gap-1">
+            <i data-lucide="copy" class="w-3 h-3"></i> Copy Code
+          </button>
+        </div>
+        <p class="text-[11px] text-slate-500 leading-snug">
+          Open your Sheet → <span class="text-slate-300">Extensions → Apps Script</span> → paste code → <span class="text-slate-300">Deploy → New deployment → Web app</span> (Execute as: <span class="text-slate-300">Me</span>, Access: <span class="text-slate-300">Anyone</span>).
+        </p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast notification -->
+  <div id="toast" class="fixed top-16 left-1/2 -translate-x-1/2 z-50 pointer-events-none opacity-0 transition-all duration-200">
+    <div class="bg-slate-900 border border-slate-700 shadow-2xl rounded-full px-4 py-2 flex items-center gap-2 text-xs font-semibold text-slate-100 whitespace-nowrap">
+      <span id="toastDot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
+      <span id="toastMsg">Saved</span>
+      <button id="toastUndoBtn" class="hidden pointer-events-auto ml-1 text-amber-400 underline">Undo</button>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // INITIAL DATA FROM USER'S GOOGLE SHEETS
+    // =========================================================================
+    const INITIAL_LOGS = [
+      { id: 1, date: '18.10.26', time: '13:40', firstXTime: '', endTime: '13:40', routeNo: 1, sectorIndex: 'baby', sector: 'baby', grade: '2', color: 'tur', attempts: 't', total: 1, top: 'f', desc: '' },
+      { id: 2, date: '18.10.26', time: '', firstXTime: '', endTime: '', routeNo: 2, sectorIndex: '', sector: 'baby', grade: '2', color: 'yeş', attempts: 't', total: 1, top: 'f', desc: '' },
+      { id: 3, date: '18.10.26', time: '', firstXTime: '', endTime: '', routeNo: 3, sectorIndex: 'mayhem', sector: 'mayhem', grade: '2', color: 'sarı', attempts: 't', total: 1, top: 'f', desc: '' },
+      { id: 4, date: '18.10.26', time: '', firstXTime: '', endTime: '', routeNo: 4, sectorIndex: 'arena', sector: 'arena', grade: '3', color: 'gri', attempts: 'xxxt', total: 4, top: 't', desc: '' },
+      { id: 5, date: '18.10.26', time: '', firstXTime: '', endTime: '', routeNo: 5, sectorIndex: 'mayhem', sector: 'mayhem', grade: '3', color: 'gri', attempts: 'xxxxt', total: 5, top: 't', desc: '' },
+      { id: 6, date: '18.10.26', time: '', firstXTime: '', endTime: '', routeNo: 6, sectorIndex: 'cthulhu', sector: 'cthulhu', grade: '2', color: 'mor', attempts: 't', total: 1, top: 'f', desc: '' },
+      { id: 7, date: '18.10.26', time: '', firstXTime: '', endTime: '', routeNo: 7, sectorIndex: '', sector: 'cthulhu', grade: '3', color: 'kır', attempts: 'xxxxxg', total: 6, top: 'g', desc: '' },
+      { id: 8, date: '18.10.26', time: '', firstXTime: '', endTime: '', routeNo: 8, sectorIndex: '', sector: 'cthulhu', grade: '2', color: 'sarı', attempts: 't', total: 1, top: 'f', desc: '' },
+      { id: 9, date: '18.10.26', time: '', firstXTime: '', endTime: '', routeNo: 9, sectorIndex: 'kozmos', sector: 'kozmos', grade: '2', color: 'kır', attempts: 't', total: 1, top: 'f', desc: '' },
+      { id: 10, date: '18.10.26', time: '15:30', firstXTime: '', endTime: '15:30', routeNo: 10, sectorIndex: 'cthulhu', sector: 'cthulhu', grade: '3', color: 'kır', attempts: 'xt', total: 2, top: 't', desc: '' },
+      { id: 11, date: '28.10.26', time: '16:56', firstXTime: '', endTime: '16:56', routeNo: 1, sectorIndex: 'cthulhu', sector: 'cthulhu', grade: '2', color: 'tur', attempts: 't', total: 1, top: 'f', desc: '' },
+      { id: 12, date: '28.10.26', time: '16:55', firstXTime: '', endTime: '16:55', routeNo: 2, sectorIndex: '', sector: 'cthulhu', grade: '2', color: 'pem', attempts: 't', total: 1, top: 'f', desc: '' },
+      { id: 13, date: '28.10.26', time: '17:04', firstXTime: '', endTime: '17:04', routeNo: 3, sectorIndex: '', sector: 'cthulhu', grade: '3', color: 'kır', attempts: 'xxxt', total: 4, top: 't', desc: '' },
+      { id: 14, date: '7.12.26', time: '10:46', firstXTime: '', endTime: '10:46', routeNo: 1, sectorIndex: 'ape', sector: 'ape', grade: '2', color: 'tur', attempts: 't', total: 1, top: 'f', desc: '' },
+      { id: 15, date: '7.12.26', time: '10:50', firstXTime: '', endTime: '10:50', routeNo: 2, sectorIndex: '', sector: 'ape', grade: '3', color: 'mor', attempts: 't', total: 1, top: 'f', desc: '' },
+      { id: 16, date: '7.12.26', time: '10:52', firstXTime: '', endTime: '10:52', routeNo: 3, sectorIndex: '', sector: 'ape', grade: '2', color: 'sarı', attempts: 't', total: 1, top: 'f', desc: '' },
+      { id: 17, date: '7.12.26', time: '10:55', firstXTime: '', endTime: '10:55', routeNo: 4, sectorIndex: '', sector: 'ape', grade: '3', color: 'kır', attempts: 't', total: 1, top: 'f', desc: '' },
+      { id: 18, date: '7.12.26', time: '10:57', firstXTime: '', endTime: '10:57', routeNo: 5, sectorIndex: 'zen', sector: 'zen', grade: '2', color: 'lime', attempts: 'xt', total: 2, top: 't', desc: '' },
+      { id: 19, date: '7.12.26', time: '11:02', firstXTime: '', endTime: '11:02', routeNo: 6, sectorIndex: '', sector: 'zen', grade: '3', color: 'sarı', attempts: 'xxxg', total: 4, top: 'g', desc: '' },
+      { id: 20, date: '7.12.26', time: '11:09', firstXTime: '', endTime: '11:09', routeNo: 7, sectorIndex: '', sector: 'zen', grade: '2', color: 'mor', attempts: 't', total: 1, top: 'f', desc: '' },
+      { id: 21, date: '7.12.26', time: '11:13', firstXTime: '', endTime: '11:13', routeNo: 8, sectorIndex: '', sector: 'zen', grade: '3', color: 'pembe', attempts: 't', total: 1, top: 'f', desc: '' },
+      { id: 22, date: '7.12.26', time: '11:23', firstXTime: '', endTime: '11:23', routeNo: 9, sectorIndex: 'kozmos', sector: 'kozmos', grade: '2', color: 'mavi', attempts: 't', total: 1, top: 'f', desc: '' },
+      { id: 23, date: '7.12.26', time: '11:26', firstXTime: '', endTime: '11:26', routeNo: 10, sectorIndex: '', sector: 'kozmos', grade: '2', color: 'yeşil', attempts: 't', total: 1, top: 'f', desc: '' },
+      { id: 24, date: '7.12.26', time: '11:29', firstXTime: '', endTime: '11:29', routeNo: 11, sectorIndex: '', sector: 'kozmos', grade: '3', color: 'turuncu', attempts: 'xxg', total: 3, top: 'g', desc: '' },
+      { id: 25, date: '7.12.26', time: '11:44', firstXTime: '', endTime: '11:44', routeNo: 12, sectorIndex: 'cthulhu', sector: 'cthulhu', grade: '2', color: 'pembe', attempts: 't', total: 1, top: 'f', desc: '' },
+      { id: 26, date: '7.12.26', time: '11:45', firstXTime: '', endTime: '11:45', routeNo: 13, sectorIndex: '', sector: 'cthulhu', grade: '2', color: 'tur', attempts: 'xg', total: 2, top: 'g', desc: '' }
+    ];
+
+    const INITIAL_SECTORS = [
+      {
+        id: 'cthulhu', name: 'CTHULHU', color: '#a78bfa', onMap: true,
+        path: 'M 94 32 L 166 32 L 166 48 L 136 56 L 108 56 L 108 92 L 94 96 Z',
+        lx: 84, ly: 66, anchor: 'end', dotX: 100, dotY: 63
+      },
+      {
+        id: 'kozmos', name: 'KOZMOS', color: '#34d399', onMap: true,
+        path: 'M 94 98 L 132 108 L 184 98 L 184 138 L 132 132 L 94 140 Z',
+        lx: 84, ly: 122, anchor: 'end', dotX: 100, dotY: 119
+      },
+      {
+        id: 'ape', name: 'APE', color: '#fb923c', onMap: true,
+        path: 'M 94 142 L 146 138 L 116 178 L 112 204 L 94 214 Z',
+        lx: 84, ly: 178, anchor: 'end', dotX: 101, dotY: 175
+      },
+      {
+        id: 'zen', name: 'ZEN', color: '#2dd4bf', onMap: true,
+        path: 'M 96 216 L 116 204 L 154 210 L 184 206 L 188 224 L 96 224 Z',
+        lx: 142, ly: 244, anchor: 'middle', dotX: 142, dotY: 217
+      },
+      {
+        id: 'koridor', name: 'KORİDOR', color: '#60a5fa', onMap: true,
+        path: 'M 188 214 L 204 214 L 204 306 L 188 310 Z',
+        lx: 178, ly: 274, anchor: 'end', dotX: 196, dotY: 271
+      },
+      {
+        id: 'latmos', name: 'LATMOS', color: '#f472b6', onMap: true,
+        path: 'M 244 184 L 284 192 L 284 252 L 240 252 L 248 218 Z',
+        lx: 294, ly: 222, anchor: 'start', dotX: 264, dotY: 219
+      },
+      {
+        id: 'ark', name: 'ARK', color: '#facc15', onMap: true,
+        path: 'M 204 268 L 240 252 L 284 252 L 284 318 L 250 326 L 222 308 L 204 306 Z',
+        lx: 294, ly: 290, anchor: 'start', dotX: 254, dotY: 287
+      },
+      {
+        id: 'arena', name: 'ARENA', color: '#fbbf24', onMap: true,
+        path: 'M 250 328 L 284 320 L 284 388 L 246 392 L 254 358 Z',
+        lx: 294, ly: 358, anchor: 'start', dotX: 268, dotY: 355
+      },
+      {
+        id: 'mayhem', name: 'MAYHEM', color: '#fb7185', onMap: true,
+        path: 'M 246 394 L 284 390 L 284 460 L 252 460 L 248 426 Z',
+        lx: 294, ly: 428, anchor: 'start', dotX: 266, dotY: 425
+      },
+      {
+        id: 'baby', name: 'BABY', color: '#38bdf8', onMap: false
+      }
+    ];
+
+    const HOLD_COLORS = [
+      { code: 'tur', label: 'Turuncu', hex: '#f97316', aliases: ['tur', 'turuncu', 'orange'] },
+      { code: 'yeş', label: 'Yeşil', hex: '#22c55e', aliases: ['yeş', 'yeşil', 'green'] },
+      { code: 'sarı', label: 'Sarı', hex: '#eab308', aliases: ['sarı', 'yellow'] },
+      { code: 'gri', label: 'Gri', hex: '#94a3b8', aliases: ['gri', 'gray', 'grey'] },
+      { code: 'mor', label: 'Mor', hex: '#a855f7', aliases: ['mor', 'purple'] },
+      { code: 'kır', label: 'Kırmızı', hex: '#ef4444', aliases: ['kır', 'kırmızı', 'red'] },
+      { code: 'pem', label: 'Pembe', hex: '#ec4899', aliases: ['pem', 'pembe', 'pink'] },
+      { code: 'lime', label: 'Lime', hex: '#84cc16', aliases: ['lime'] },
+      { code: 'mavi', label: 'Mavi', hex: '#3b82f6', aliases: ['mavi', 'blue'] }
+    ];
+
+    const SECTOR_PALETTE = ['#38bdf8', '#fb7185', '#fbbf24', '#a78bfa', '#34d399', '#fb923c', '#2dd4bf', '#f472b6', '#818cf8'];
+
+    const STORAGE_KEY_LOGS = 'boulderlog_entries_v1';
+    const STORAGE_KEY_SYNC_URL = 'boulderlog_sheet_url_v1';
+    const STORAGE_KEY_PENDING = 'boulderlog_pending_sync_v1';
+    let sheetWebAppUrl = '';
+    let pendingSyncRows = [];
+
+    const APPS_SCRIPT_CODE = `function doPost(e) {
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
+  var d = JSON.parse(e.postData.contents);
+  sheet.appendRow([
+    d.date, d.time, d.routeNo, d.sectorIndex, d.sector,
+    d.grade, d.color, d.attempts, d.total, d.top, d.perDay, d.desc
+  ]);
+  return ContentService.createTextOutput(JSON.stringify({ ok: true }))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+function doGet() {
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
+  var values = sheet.getDataRange().getValues();
+  if (values.length <= 1) {
+    return ContentService.createTextOutput(JSON.stringify([]))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+  var rows = [];
+  for (var i = 1; i < values.length; i++) {
+    var r = values[i];
+    if (!r[0] && !r[4]) continue;
+    rows.push({
+      id: 100000 + i,
+      date: String(r[0] || ''),
+      time: String(r[1] || ''),
+      routeNo: Number(r[2]) || '',
+      sectorIndex: String(r[3] || ''),
+      sector: String(r[4] || '').toLowerCase(),
+      grade: String(r[5] || ''),
+      color: String(r[6] || ''),
+      attempts: String(r[7] || ''),
+      total: Number(r[8]) || 0,
+      top: String(r[9] || ''),
+      perDay: r[10] || '',
+      desc: String(r[11] || '')
+    });
+  }
+  return ContentService.createTextOutput(JSON.stringify(rows))
+    .setMimeType(ContentService.MimeType.JSON);
+}`;
+    const STORAGE_KEY_SECTORS = 'boulderlog_sectors_v4';
+
+    // =========================================================================
+    // STATE
+    // =========================================================================
+    let logs = [];
+    let sectors = [];
+    let activeTab = 'map';
+    let isEditingMap = false;
+    let editingSelectedSectorId = null;
+
+    // Active climb session state
+    let currentSectorId = null;
+    let selectedGrade = '2';
+    let selectedColor = 'tur';
+    let attemptTaps = []; // [{ type: 'x'|'t'|'g', time: 'HH:MM:SS', shortTime: 'HH:MM' }]
+    let lastSavedId = null;
+    let newSectorColor = SECTOR_PALETTE[0];
+    let pendingConfirmAction = null;
+
+    // Charts
+    let outcomeChart = null;
+    let sectorChart = null;
+    let dailyChart = null;
+
+    // =========================================================================
+    // STORAGE HELPERS
+    // =========================================================================
+    function loadState() {
+      try {
+        const savedLogs = localStorage.getItem(STORAGE_KEY_LOGS);
+        logs = savedLogs ? JSON.parse(savedLogs) : [...INITIAL_LOGS];
+      } catch (e) {
+        logs = [...INITIAL_LOGS];
+      }
+      try {
+        const savedSectors = localStorage.getItem(STORAGE_KEY_SECTORS);
+        sectors = savedSectors ? JSON.parse(savedSectors) : [...INITIAL_SECTORS];
+      } catch (e) {
+        sectors = [...INITIAL_SECTORS];
+      }
+      try {
+        sheetWebAppUrl = localStorage.getItem(STORAGE_KEY_SYNC_URL) || '';
+        const savedPending = localStorage.getItem(STORAGE_KEY_PENDING);
+        pendingSyncRows = savedPending ? JSON.parse(savedPending) : [];
+      } catch (e) {
+        sheetWebAppUrl = '';
+        pendingSyncRows = [];
+      }
+    }
+
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY_LOGS, JSON.stringify(logs));
+        localStorage.setItem(STORAGE_KEY_SECTORS, JSON.stringify(sectors));
+        localStorage.setItem(STORAGE_KEY_SYNC_URL, sheetWebAppUrl);
+        localStorage.setItem(STORAGE_KEY_PENDING, JSON.stringify(pendingSyncRows));
+      } catch (e) {
+        // Ignore storage quota errors in restricted sandboxes
+      }
+    }
+
+    // =========================================================================
+    // DATE / TIME / COLOR HELPERS
+    // =========================================================================
+    function getTodayDateStr() {
+      const d = new Date();
+      const day = d.getDate();
+      const month = d.getMonth() + 1;
+      const year = String(d.getFullYear()).slice(-2);
+      return `${day}.${month}.${year}`;
+    }
+
+    function getNowTime() {
+      const d = new Date();
+      const hh = String(d.getHours()).padStart(2, '0');
+      const mm = String(d.getMinutes()).padStart(2, '0');
+      const ss = String(d.getSeconds()).padStart(2, '0');
+      return { full: `${hh}:${mm}:${ss}`, short: `${hh}:${mm}` };
+    }
+
+    function getColorInfo(colorStr) {
+      const low = (colorStr || '').toLowerCase().trim();
+      return HOLD_COLORS.find(c => c.aliases.includes(low)) || { code: colorStr, label: colorStr, hex: '#64748b' };
+    }
+
+    function computeDailyTotals(entries) {
+      const totals = {};
+      entries.forEach(r => {
+        totals[r.date] = (totals[r.date] || 0) + (Number(r.total) || 0);
+      });
+      return totals;
+    }
+
+    function getLastIndexByDate(entries) {
+      const last = {};
+      entries.forEach((r, idx) => {
+        last[r.date] = idx;
+      });
+      return last;
+    }
+
+    let toastTimer = null;
+    function showToast(msg, dotColor = '#34d399', allowUndo = false) {
+      const toast = document.getElementById('toast');
+      document.getElementById('toastMsg').textContent = msg;
+      document.getElementById('toastDot').style.background = dotColor;
+      const undoBtn = document.getElementById('toastUndoBtn');
+      if (allowUndo && lastSavedId !== null) {
+        undoBtn.classList.remove('hidden');
+      } else {
+        undoBtn.classList.add('hidden');
+      }
+      toast.style.opacity = '1';
+      toast.style.transform = 'translate(-50%, 6px)';
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        toast.style.opacity = '0';
+        toast.style.transform = 'translate(-50%, 0)';
+      }, allowUndo ? 4200 : 2400);
+    }
+
+    function openConfirm(title, body, onConfirm) {
+      document.getElementById('confirmTitle').textContent = title;
+      document.getElementById('confirmBody').textContent = body;
+      pendingConfirmAction = onConfirm;
+      document.getElementById('confirmModal').classList.remove('hidden');
+    }
+
+    function closeConfirm() {
+      document.getElementById('confirmModal').classList.add('hidden');
+      pendingConfirmAction = null;
+    }
+
+    // =========================================================================
+    // NAVIGATION
+    // =========================================================================
+    function switchView(viewName) {
+      ['view-map', 'view-sector', 'view-log', 'view-stats'].forEach(id => {
+        document.getElementById(id).classList.add('hidden');
+      });
+      document.getElementById(`view-${viewName}`).classList.remove('hidden');
+
+      if (viewName !== 'sector') {
+        activeTab = viewName;
+      }
+
+      document.querySelectorAll('.tab-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.tab === (viewName === 'sector' ? 'map' : viewName));
+      });
+
+      const sub = document.getElementById('headerSubtitle');
+      if (viewName === 'map') sub.textContent = 'Tap a sector to log';
+      if (viewName === 'sector') sub.textContent = `Logging · ${currentSectorId ? currentSectorId.toUpperCase() : ''}`;
+      if (viewName === 'log') sub.textContent = 'Google Sheets format log';
+      if (viewName === 'stats') sub.textContent = 'Session analytics';
+
+      if (viewName === 'map') renderMapView();
+      if (viewName === 'sector') renderSectorView();
+      if (viewName === 'log') renderLogView();
+      if (viewName === 'stats') renderStatsView();
+
+      if (window.lucide) lucide.createIcons();
+    }
+
+    // =========================================================================
+    // RENDER: MAP VIEW
+    // =========================================================================
+    function renderMapView() {
+      const today = getTodayDateStr();
+      const todayRows = logs.filter(r => r.date === today);
+      const todayAttempts = todayRows.reduce((s, r) => s + (Number(r.total) || 0), 0);
+      const todayFlashes = todayRows.filter(r => r.top === 'f').length;
+
+      document.getElementById('statTodayRoutes').textContent = todayRows.length;
+      document.getElementById('statTodayAttempts').textContent = todayAttempts;
+      document.getElementById('statTodayFlashes').textContent = todayFlashes;
+      document.getElementById('todayChip').textContent = `Today: ${todayRows.length} routes · ${todayAttempts} att`;
+
+      // Active route reminder banner
+      const banner = document.getElementById('activeRouteBanner');
+      if (currentSectorId && attemptTaps.length > 0) {
+        banner.classList.remove('hidden');
+        document.getElementById('bannerSector').textContent = currentSectorId;
+        document.getElementById('bannerGrade').textContent = selectedGrade;
+        document.getElementById('bannerSeq').textContent = attemptTaps.map(t => t.type).join('');
+      } else {
+        banner.classList.add('hidden');
+      }
+
+      // Edit map button styling
+      const editBtn = document.getElementById('toggleEditMapBtn');
+      editBtn.classList.toggle('bg-amber-500/20', isEditingMap);
+      editBtn.classList.toggle('border-amber-400/60', isEditingMap);
+      editBtn.classList.toggle('text-amber-300', isEditingMap);
+      document.getElementById('mapHint').textContent = isEditingMap
+        ? 'Select a zone below'
+        : 'Tap any wall to log';
+
+      const countBySector = {};
+      const todayBySector = {};
+      logs.forEach(r => {
+        countBySector[r.sector] = (countBySector[r.sector] || 0) + 1;
+        if (r.date === today) todayBySector[r.sector] = (todayBySector[r.sector] || 0) + 1;
+      });
+
+      // Render crisp custom SVG sector walls & labels
+      const svgLayer = document.getElementById('svgSectorsLayer');
+      const mapped = sectors.filter(sec => sec.onMap !== false && sec.path);
+      svgLayer.innerHTML = mapped.map(sec => {
+        const total = countBySector[sec.id] || 0;
+        const tCount = todayBySector[sec.id] || 0;
+        const isLast = currentSectorId === sec.id;
+        const badgeText = tCount > 0 ? `+${tCount}` : (total > 0 ? `${total}` : '');
+        const badgeColor = tCount > 0 ? '#34d399' : '#94a3b8';
+        const labelOffset = sec.anchor === 'end' ? -1 : (sec.anchor === 'start' ? 1 : 0);
+        const subY = sec.ly + 12;
+        return `
+          <g class="svg-sector ${isLast ? 'active-sector' : ''}" data-hotspot-id="${sec.id}" role="button" tabindex="0" aria-label="${sec.name}">
+            <path class="sector-shape" d="${sec.path}"
+              fill="${sec.color}" fill-opacity="${isLast ? '0.42' : '0.26'}"
+              stroke="${isLast ? '#f8fafc' : sec.color}" stroke-width="${isLast ? '2.6' : '1.8'}"
+              stroke-linejoin="round" />
+            <circle cx="${sec.dotX}" cy="${sec.dotY}" r="3.5" fill="${sec.color}" stroke="#0b0f14" stroke-width="1.2" />
+            ${sec.anchor !== 'middle' ? `<line x1="${sec.dotX}" y1="${sec.dotY}" x2="${sec.lx + (labelOffset === -1 ? 4 : -4)}" y2="${sec.ly - 3}" stroke="${sec.color}" stroke-opacity="0.45" stroke-width="1" stroke-dasharray="2 2" />` : ''}
+            <text x="${sec.lx}" y="${sec.ly}" text-anchor="${sec.anchor}"
+              fill="#f8fafc" font-size="11.5" font-weight="800" letter-spacing="0.9">${sec.name}</text>
+            ${badgeText ? `<text x="${sec.lx}" y="${subY}" text-anchor="${sec.anchor}"
+              fill="${badgeColor}" font-size="9.5" font-weight="700" font-family="ui-monospace, monospace">${tCount > 0 ? badgeText + ' today' : badgeText + ' log'}</text>` : ''}
+          </g>
+        `;
+      }).join('');
+
+      svgLayer.querySelectorAll('[data-hotspot-id]').forEach(el => {
+        el.addEventListener('click', (e) => {
+          e.stopPropagation();
+          openSector(el.dataset.hotspotId);
+        });
+      });
+
+      // Render unmapped / extra sectors strip (e.g. BABY from log or newly added sectors)
+      const extras = sectors.filter(sec => sec.onMap === false || typeof sec.x !== 'number');
+      const extraRow = document.getElementById('extraSectorsRow');
+      extraRow.innerHTML = `<span class="text-[10px] uppercase tracking-wider text-slate-500 font-semibold mr-1">Other:</span>` +
+        extras.map(sec => {
+          const total = countBySector[sec.id] || 0;
+          const tCount = todayBySector[sec.id] || 0;
+          const isLast = currentSectorId === sec.id;
+          return `
+            <button data-extra-id="${sec.id}"
+              class="px-2.5 py-1 rounded-full bg-slate-800/90 hover:bg-slate-700 border ${isLast ? 'border-white' : 'border-slate-700'} text-[11px] font-bold uppercase text-slate-100 flex items-center gap-1.5">
+              <span class="w-2 h-2 rounded-full" style="background:${sec.color}"></span>
+              <span>${sec.name}</span>
+              ${tCount > 0 ? `<span class="px-1 rounded bg-emerald-500 text-slate-950 text-[9px] font-black">+${tCount}</span>` : `<span class="text-[10px] font-mono text-slate-400">${total}</span>`}
+            </button>
+          `;
+        }).join('');
+
+      extraRow.querySelectorAll('[data-extra-id]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const id = btn.dataset.extraId;
+          if (isEditingMap) {
+            editingSelectedSectorId = id;
+            showToast(`Tap on the map to place ${id.toUpperCase()}`, '#fbbf24');
+            renderMapView();
+            return;
+          }
+          openSector(id);
+        });
+      });
+
+      // Latest 3 routes
+      const recent = [...logs].slice(-3).reverse();
+      document.getElementById('recentRoutesList').innerHTML = recent.map(renderCompactRouteRow).join('');
+    }
+
+    function renderCompactRouteRow(r) {
+      const c = getColorInfo(r.color);
+      const badge = r.top === 'f'
+        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40'
+        : r.top === 't'
+          ? 'bg-sky-500/20 text-sky-300 border-sky-400/40'
+          : 'bg-amber-500/20 text-amber-300 border-amber-400/40';
+      const timeStr = r.firstXTime
+        ? `${r.firstXTime} → ${r.endTime || '—'}`
+        : (r.time || '—');
+      return `
+        <div class="flex items-center justify-between gap-2 bg-slate-950/60 border border-slate-800/70 rounded-xl px-3 py-2 text-xs">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="w-3 h-3 rounded-full shrink-0 border border-white/20" style="background:${c.hex}"></span>
+            <span class="font-bold uppercase text-slate-200 truncate">${r.sector}</span>
+            <span class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-[10px]">G${r.grade}</span>
+            <span class="text-slate-400 font-mono truncate">${r.attempts}</span>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <span class="text-[10px] font-mono text-slate-500 hidden sm:inline">${timeStr}</span>
+            <span class="px-1.5 py-0.5 rounded border text-[10px] font-bold uppercase ${badge}">${r.top}</span>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // RENDER: SECTOR LOGGER VIEW
+    // =========================================================================
+    function openSector(sectorId) {
+      if (currentSectorId !== sectorId && attemptTaps.length > 0) {
+        // Warn only? No, keep taps cleared or allow quick switch? Better to reset only if empty, keep sector if resuming.
+        attemptTaps = [];
+      }
+      currentSectorId = sectorId;
+      switchView('sector');
+    }
+
+    function renderSectorView() {
+      const sec = sectors.find(s => s.id === currentSectorId) || sectors[0];
+      if (!sec) return;
+      currentSectorId = sec.id;
+
+      document.getElementById('activeSectorName').textContent = sec.name;
+      document.getElementById('activeSectorDot').style.background = sec.color;
+      document.getElementById('sectorHistoryTitle').textContent = sec.name;
+
+      // Grade buttons 1..8
+      const grades = ['1', '2', '3', '4', '5', '6', '7', '8'];
+      const gradeGrid = document.getElementById('gradeGrid');
+      gradeGrid.innerHTML = grades.map(g => `
+        <button data-grade="${g}" class="grade-btn h-10 rounded-xl border border-slate-700 bg-slate-950/70 text-sm font-bold text-slate-200 ${selectedGrade === g ? 'selected' : ''}">
+          ${g}
+        </button>
+      `).join('');
+      gradeGrid.querySelectorAll('[data-grade]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          selectedGrade = btn.dataset.grade;
+          renderSectorView();
+        });
+      });
+      document.getElementById('selectedGradeLabel').textContent = `Grade ${selectedGrade}`;
+
+      // Color swatches
+      const colorGrid = document.getElementById('colorGrid');
+      colorGrid.innerHTML = HOLD_COLORS.map(c => `
+        <button data-color="${c.code}" title="${c.label}" class="color-swatch h-10 rounded-xl flex flex-col items-center justify-center gap-0.5 ${selectedColor === c.code ? 'selected' : 'border border-white/15'}" style="background:${c.hex}">
+          <span class="text-[9px] font-black uppercase px-1 rounded bg-black/45 text-white leading-tight">${c.code}</span>
+        </button>
+      `).join('');
+      colorGrid.querySelectorAll('[data-color]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          selectedColor = btn.dataset.color;
+          renderSectorView();
+        });
+      });
+      const sc = getColorInfo(selectedColor);
+      document.getElementById('selectedColorLabel').textContent = `${sc.label} (${sc.code})`;
+
+      // Readouts (First X time, T/G time, total)
+      const firstX = attemptTaps.find(t => t.type === 'x');
+      const endTap = [...attemptTaps].reverse().find(t => t.type === 't' || t.type === 'g');
+      const seqStr = attemptTaps.map(t => t.type).join('');
+
+      document.getElementById('readoutFirstX').textContent = firstX ? firstX.shortTime : '--:--';
+      document.getElementById('readoutEndTime').textContent = endTap ? endTap.shortTime : '--:--';
+      document.getElementById('readoutEndLabel').textContent = endTap ? (endTap.type === 't' ? 'T Time' : 'G Time') : 'T / G Time';
+      document.getElementById('readoutEndTime').className = `text-base sm:text-lg font-mono font-bold mt-0.5 ${endTap && endTap.type === 'g' ? 'text-amber-400' : 'text-emerald-400'}`;
+      document.getElementById('readoutTotal').textContent = attemptTaps.length;
+
+      // Button subtitle hint
+      document.getElementById('btnTSub').textContent = attemptTaps.length === 0 ? 'Flash (f)' : 'Top (t)';
+
+      // Pills
+      const pills = document.getElementById('sequencePills');
+      if (attemptTaps.length === 0) {
+        pills.innerHTML = `<span class="text-xs text-slate-500">Tap X, T, or G to record attempt timestamp…</span>`;
+      } else {
+        pills.innerHTML = attemptTaps.map(t => {
+          const cls = t.type === 'x'
+            ? 'bg-rose-500/25 border-rose-400/50 text-rose-300'
+            : t.type === 't'
+              ? 'bg-emerald-500/25 border-emerald-400/50 text-emerald-300'
+              : 'bg-amber-500/25 border-amber-400/50 text-amber-300';
+          return `<span class="pop-in inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-xs font-mono font-bold uppercase ${cls}">${t.type}<span class="text-[9px] opacity-75 font-normal">${t.shortTime}</span></span>`;
+        }).join('');
+      }
+      document.getElementById('undoTapBtn').disabled = attemptTaps.length === 0;
+
+      // Sheet preview
+      document.getElementById('sheetCodePreview').textContent = seqStr || '—';
+      let statusPrev = '—';
+      if (endTap) {
+        statusPrev = endTap.type === 't' ? (firstX ? 't (Top)' : 'f (Flash)') : 'g (Give Up)';
+      } else if (firstX) {
+        statusPrev = 'in progress…';
+      }
+      document.getElementById('sheetStatusPreview').textContent = statusPrev;
+
+      // Sector history
+      const hist = logs.filter(r => r.sector === sec.id).slice().reverse();
+      document.getElementById('sectorHistoryCount').textContent = `${hist.length} route${hist.length === 1 ? '' : 's'}`;
+      document.getElementById('sectorHistoryList').innerHTML = hist.length
+        ? hist.map(renderCompactRouteRow).join('')
+        : `<div class="text-xs text-slate-500 py-3 text-center">No routes logged in ${sec.name} yet.</div>`;
+    }
+
+    function recordTap(type) {
+      const now = getNowTime();
+      attemptTaps.push({ type, time: now.full, shortTime: now.short });
+
+      if (type === 'x') {
+        renderSectorView();
+        const xCount = attemptTaps.filter(t => t.type === 'x').length;
+        showToast(xCount === 1 ? `First X at ${now.short}` : `X #${xCount} at ${now.short}`, '#fb7185');
+        return;
+      }
+
+      // If T or G, finalize & save the route immediately!
+      const today = getTodayDateStr();
+      const todayRows = logs.filter(r => r.date === today);
+      const nextRouteNo = todayRows.length + 1;
+      const lastTodaySector = todayRows.length > 0 ? todayRows[todayRows.length - 1].sector : null;
+      const sectorIndex = (lastTodaySector === currentSectorId) ? '' : currentSectorId;
+
+      const firstX = attemptTaps.find(t => t.type === 'x');
+      const seqStr = attemptTaps.map(t => t.type).join('');
+      const total = attemptTaps.length;
+      const topCode = (type === 't') ? (firstX ? 't' : 'f') : 'g';
+      const desc = document.getElementById('routeDescription').value.trim();
+
+      const timeDisplay = firstX ? `${firstX.shortTime}–${now.short}` : now.short;
+
+      const newEntry = {
+        id: Date.now(),
+        date: today,
+        time: timeDisplay,
+        firstXTime: firstX ? firstX.shortTime : '',
+        endTime: now.short,
+        routeNo: nextRouteNo,
+        sectorIndex,
+        sector: currentSectorId,
+        grade: selectedGrade,
+        color: selectedColor,
+        attempts: seqStr,
+        total,
+        top: topCode,
+        desc
+      };
+
+      logs.push(newEntry);
+      lastSavedId = newEntry.id;
+      saveState();
+      autoSyncNewEntry(newEntry);
+
+      const label = topCode === 'f' ? `FLASH! Saved (${now.short})` : topCode === 't' ? `TOP (${seqStr}) · ${firstX.shortTime}→${now.short}` : `Gave up (${seqStr}) · ${firstX ? firstX.shortTime + '→' : ''}${now.short}`;
+      showToast(label, topCode === 'g' ? '#fbbf24' : '#34d399', true);
+
+      // Reset for next route in same sector
+      attemptTaps = [];
+      document.getElementById('routeDescription').value = '';
+      renderSectorView();
+    }
+
+    // =========================================================================
+    // RENDER: LOG TABLE VIEW
+    // =========================================================================
+    function renderLogView() {
+      const dateSel = document.getElementById('filterDate');
+      const secSel = document.getElementById('filterSector');
+      const topSel = document.getElementById('filterTop');
+
+      const prevDate = dateSel.value;
+      const prevSec = secSel.value;
+
+      const uniqueDates = [...new Set(logs.map(r => r.date))];
+      dateSel.innerHTML = `<option value="all">All dates (${uniqueDates.length})</option>` +
+        uniqueDates.map(d => `<option value="${d}">${d}</option>`).join('');
+      if (uniqueDates.includes(prevDate)) dateSel.value = prevDate;
+
+      const uniqueSectors = [...new Set(logs.map(r => r.sector))];
+      secSel.innerHTML = `<option value="all">All sectors</option>` +
+        uniqueSectors.map(s => `<option value="${s}">${s}</option>`).join('');
+      if (uniqueSectors.includes(prevSec)) secSel.value = prevSec;
+
+      const dailyTotals = computeDailyTotals(logs);
+      const lastIdxByDate = getLastIndexByDate(logs);
+
+      const filtered = logs
+        .map((r, idx) => ({ ...r, perDay: lastIdxByDate[r.date] === idx ? dailyTotals[r.date] : '' }))
+        .filter(r => dateSel.value === 'all' || r.date === dateSel.value)
+        .filter(r => secSel.value === 'all' || r.sector === secSel.value)
+        .filter(r => topSel.value === 'all' || r.top === topSel.value);
+
+      document.getElementById('totalRowsCount').textContent = filtered.length;
+
+      const tbody = document.getElementById('logTableBody');
+      tbody.innerHTML = filtered.slice().reverse().map(r => {
+        const c = getColorInfo(r.color);
+        const topBadge = r.top === 'f'
+          ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40'
+          : r.top === 't'
+            ? 'bg-sky-500/20 text-sky-300 border-sky-400/40'
+            : 'bg-amber-500/20 text-amber-300 border-amber-400/40';
+        return `
+          <tr class="hover:bg-slate-800/40">
+            <td class="px-3 py-2 font-mono text-slate-300">${r.date}</td>
+            <td class="px-3 py-2 font-mono text-slate-400">${r.time || '—'}</td>
+            <td class="px-2 py-2 text-center font-mono text-slate-400">${r.routeNo}</td>
+            <td class="px-3 py-2 font-semibold uppercase text-slate-200">${r.sector}</td>
+            <td class="px-2 py-2 text-center font-bold text-slate-100">${r.grade}</td>
+            <td class="px-3 py-2">
+              <span class="inline-flex items-center gap-1.5">
+                <span class="w-2.5 h-2.5 rounded-full border border-white/20" style="background:${c.hex}"></span>
+                <span class="text-slate-300">${r.color}</span>
+              </span>
+            </td>
+            <td class="px-3 py-2 font-mono font-semibold text-slate-200">${r.attempts}</td>
+            <td class="px-2 py-2 text-center font-mono text-slate-300">${r.total}</td>
+            <td class="px-2 py-2 text-center"><span class="px-1.5 py-0.5 rounded border text-[10px] font-bold uppercase ${topBadge}">${r.top}</span></td>
+            <td class="px-2 py-2 text-center font-mono font-bold text-amber-400">${r.perDay}</td>
+            <td class="px-3 py-2 text-slate-400 max-w-[160px] truncate" title="${r.desc || ''}">${r.desc || ''}</td>
+            <td class="px-2 py-2 text-center">
+              <button data-del-id="${r.id}" class="text-slate-500 hover:text-rose-400 p-1" title="Delete row">
+                <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+              </button>
+            </td>
+          </tr>
+        `;
+      }).join('');
+
+      tbody.querySelectorAll('[data-del-id]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const id = Number(btn.dataset.delId);
+          openConfirm('Delete route?', 'This will remove the selected row from your local log.', () => {
+            logs = logs.filter(x => x.id !== id);
+            saveState();
+            renderLogView();
+            showToast('Row deleted', '#fb7185');
+          });
+        });
+      });
+
+      if (window.lucide) lucide.createIcons();
+    }
+
+    // =========================================================================
+    // EXPORT TO GOOGLE SHEETS (CSV / TSV)
+    // =========================================================================
+    function buildExportRows(separator = '\t') {
+      const headers = ['DATE', 'TIME', '# of routes', 'SECTOR INDEX', 'SECTOR', 'GRADE', 'COLOR', '# of attempt', 'total (attempt)', 'TOP?', '#perday', 'Description'];
+      const dailyTotals = computeDailyTotals(logs);
+      const lastIdxByDate = getLastIndexByDate(logs);
+      const esc = (v) => {
+        const s = String(v ?? '');
+        if (separator === ',' && (s.includes(',') || s.includes('"') || s.includes('\n'))) {
+          return `"${s.replace(/"/g, '""')}"`;
+        }
+        return s;
+      };
+      const lines = [headers.join(separator)];
+      logs.forEach((r, idx) => {
+        const perDay = lastIdxByDate[r.date] === idx ? dailyTotals[r.date] : '';
+        lines.push([
+          r.date, r.time, r.routeNo, r.sectorIndex, r.sector,
+          r.grade, r.color, r.attempts, r.total, r.top, perDay, r.desc
+        ].map(esc).join(separator));
+      });
+      return lines.join('\n');
+    }
+
+    function copyForSheets() {
+      const tsv = buildExportRows('\t');
+      const fallbackCopy = () => {
+        const ta = document.createElement('textarea');
+        ta.value = tsv;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); showToast('Copied! Paste into Google Sheets', '#34d399'); }
+        catch (e) { showToast('Copy failed — try CSV download', '#fb7185'); }
+        document.body.removeChild(ta);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(tsv).then(() => showToast('Copied! Paste into Google Sheets', '#34d399')).catch(fallbackCopy);
+      } else {
+        fallbackCopy();
+      }
+    }
+
+    function downloadCsv() {
+      const csv = buildExportRows(',');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `bouldering_log_${getTodayDateStr().replace(/\./g, '-')}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast('CSV downloaded', '#34d399');
+    }
+
+    // =========================================================================
+    // RENDER: STATS VIEW
+    // =========================================================================
+    function renderStatsView() {
+      const totalRoutes = logs.length;
+      const totalAttempts = logs.reduce((s, r) => s + (Number(r.total) || 0), 0);
+      const flashes = logs.filter(r => r.top === 'f').length;
+      const tops = logs.filter(r => r.top === 't').length;
+      const gaveUps = logs.filter(r => r.top === 'g').length;
+
+      document.getElementById('kpiRoutes').textContent = totalRoutes;
+      document.getElementById('kpiAttempts').textContent = totalAttempts;
+      document.getElementById('kpiFlashRate').textContent = totalRoutes ? `${Math.round((flashes / totalRoutes) * 100)}%` : '0%';
+      document.getElementById('kpiSendRate').textContent = totalRoutes ? `${Math.round(((flashes + tops) / totalRoutes) * 100)}%` : '0%';
+
+      if (typeof Chart === 'undefined') return;
+
+      const commonOptions = {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { labels: { color: '#cbd5e1', font: { size: 11, family: 'Inter' } } }
+        }
+      };
+
+      // Outcome doughnut
+      if (outcomeChart) outcomeChart.destroy();
+      outcomeChart = new Chart(document.getElementById('outcomeChart'), {
+        type: 'doughnut',
+        data: {
+          labels: ['Flash (f)', 'Top (t)', 'Give Up (g)'],
+          datasets: [{
+            data: [flashes, tops, gaveUps],
+            backgroundColor: ['#34d399', '#38bdf8', '#fbbf24'],
+            borderColor: '#0f172a',
+            borderWidth: 2
+          }]
+        },
+        options: {
+          ...commonOptions,
+          cutout: '62%'
+        }
+      });
+
+      // Sector bar chart
+      const sectorCounts = {};
+      logs.forEach(r => { sectorCounts[r.sector] = (sectorCounts[r.sector] || 0) + 1; });
+      const sLabels = Object.keys(sectorCounts);
+      const sData = sLabels.map(k => sectorCounts[k]);
+      const sColors = sLabels.map(k => (sectors.find(s => s.id === k)?.color || '#64748b'));
+
+      if (sectorChart) sectorChart.destroy();
+      sectorChart = new Chart(document.getElementById('sectorChart'), {
+        type: 'bar',
+        data: {
+          labels: sLabels.map(s => s.toUpperCase()),
+          datasets: [{
+            label: 'Routes',
+            data: sData,
+            backgroundColor: sColors,
+            borderRadius: 6
+          }]
+        },
+        options: {
+          ...commonOptions,
+          plugins: { legend: { display: false } },
+          scales: {
+            x: { ticks: { color: '#94a3b8', font: { size: 10 } }, grid: { display: false } },
+            y: { beginAtZero: true, ticks: { color: '#94a3b8', stepSize: 1 }, grid: { color: 'rgba(148,163,184,0.12)' } }
+          }
+        }
+      });
+
+      // Daily attempts line/bar
+      const dailyTotals = computeDailyTotals(logs);
+      const dLabels = Object.keys(dailyTotals);
+      const dData = dLabels.map(k => dailyTotals[k]);
+
+      if (dailyChart) dailyChart.destroy();
+      dailyChart = new Chart(document.getElementById('dailyChart'), {
+        type: 'bar',
+        data: {
+          labels: dLabels,
+          datasets: [{
+            label: 'Attempts / Day',
+            data: dData,
+            backgroundColor: 'rgba(251, 191, 36, 0.85)',
+            borderRadius: 8
+          }]
+        },
+        options: {
+          ...commonOptions,
+          plugins: { legend: { display: false } },
+          scales: {
+            x: { ticks: { color: '#94a3b8' }, grid: { display: false } },
+            y: { beginAtZero: true, ticks: { color: '#94a3b8' }, grid: { color: 'rgba(148,163,184,0.12)' } }
+          }
+        }
+      });
+    }
+
+    // =========================================================================
+    // INIT & EVENT LISTENERS
+    // =========================================================================
+    function renderNewSectorPalette() {
+      const container = document.getElementById('newSectorColors');
+      container.innerHTML = SECTOR_PALETTE.map(hex => `
+        <button data-sc="${hex}" class="w-7 h-7 rounded-full border-2 ${newSectorColor === hex ? 'border-white scale-110' : 'border-transparent'}" style="background:${hex}"></button>
+      `).join('');
+      container.querySelectorAll('[data-sc]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          newSectorColor = btn.dataset.sc;
+          renderNewSectorPalette();
+        });
+      });
+    }
+
+
+    // =========================================================================
+    // GOOGLE SHEETS AUTO-SYNC
+    // =========================================================================
+    function updateSyncUI() {
+      const dot = document.getElementById('syncDot');
+      const status = document.getElementById('syncStatusText');
+      const retryBtn = document.getElementById('pushPendingBtn');
+      if (!dot || !status) return;
+
+      if (!sheetWebAppUrl) {
+        dot.className = 'w-2 h-2 rounded-full bg-slate-500';
+        status.textContent = 'Status: Not connected (saving locally only)';
+        if (retryBtn) retryBtn.classList.add('hidden');
+      } else if (pendingSyncRows.length > 0) {
+        dot.className = 'w-2 h-2 rounded-full bg-amber-400 animate-pulse';
+        status.textContent = `Status: ${pendingSyncRows.length} route(s) waiting to sync`;
+        if (retryBtn) retryBtn.classList.remove('hidden');
+      } else {
+        dot.className = 'w-2 h-2 rounded-full bg-emerald-400';
+        status.textContent = 'Status: Connected · Auto-sync active';
+        if (retryBtn) retryBtn.classList.add('hidden');
+      }
+    }
+
+    async function pushRowToSheet(rowPayload, silent = false) {
+      if (!sheetWebAppUrl) return false;
+      try {
+        await fetch(sheetWebAppUrl, {
+          method: 'POST',
+          mode: 'no-cors',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify(rowPayload)
+        });
+        return true;
+      } catch (err) {
+        if (!silent) showToast('Offline — queued for Sheet sync', '#fbbf24');
+        return false;
+      }
+    }
+
+    async function autoSyncNewEntry(entry) {
+      if (!sheetWebAppUrl) return;
+      const dailyTotals = computeDailyTotals(logs);
+      const payload = {
+        ...entry,
+        perDay: dailyTotals[entry.date] || entry.total
+      };
+      const ok = await pushRowToSheet(payload);
+      if (!ok) {
+        pendingSyncRows.push(payload);
+        saveState();
+      }
+      updateSyncUI();
+    }
+
+    async function retryPendingSync() {
+      if (!sheetWebAppUrl || pendingSyncRows.length === 0) return;
+      const remaining = [];
+      let sent = 0;
+      for (const row of pendingSyncRows) {
+        const ok = await pushRowToSheet(row, true);
+        if (ok) sent++;
+        else remaining.push(row);
+      }
+      pendingSyncRows = remaining;
+      saveState();
+      updateSyncUI();
+      showToast(remaining.length === 0 ? `Synced ${sent} queued route(s)!` : `Synced ${sent}, ${remaining.length} left`, remaining.length === 0 ? '#34d399' : '#fbbf24');
+    }
+
+    async function pullFromSheet() {
+      if (!sheetWebAppUrl) {
+        showToast('Paste your Apps Script URL first', '#fbbf24');
+        return;
+      }
+      try {
+        const res = await fetch(sheetWebAppUrl);
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const rows = await res.json();
+        if (!Array.isArray(rows) || rows.length === 0) {
+          showToast('Sheet returned 0 rows', '#fbbf24');
+          return;
+        }
+        logs = rows;
+        saveState();
+        switchView(activeTab);
+        showToast(`Loaded ${rows.length} routes from Sheet!`, '#34d399');
+      } catch (err) {
+        showToast('Could not pull — check Web App access is "Anyone"', '#fb7185');
+      }
+    }
+
+    function init() {
+      loadState();
+
+      // Nav tabs
+      document.querySelectorAll('.tab-btn').forEach(btn => {
+        btn.addEventListener('click', () => switchView(btn.dataset.tab));
+      });
+      document.querySelectorAll('.goto-btn').forEach(btn => {
+        btn.addEventListener('click', () => switchView(btn.dataset.goto));
+      });
+
+      // Map controls
+      document.getElementById('backToMapBtn').addEventListener('click', () => switchView('map'));
+      document.getElementById('resumeActiveBtn').addEventListener('click', () => switchView('sector'));
+      document.getElementById('toggleEditMapBtn').addEventListener('click', () => {
+        isEditingMap = !isEditingMap;
+        editingSelectedSectorId = null;
+        renderMapView();
+      });
+
+      document.getElementById('gymMapCanvas').addEventListener('click', (e) => {
+        if (!isEditingMap || !editingSelectedSectorId) return;
+        const rect = e.currentTarget.getBoundingClientRect();
+        const x = Math.max(6, Math.min(94, ((e.clientX - rect.left) / rect.width) * 100));
+        const y = Math.max(5, Math.min(95, ((e.clientY - rect.top) / rect.height) * 100));
+        const target = sectors.find(sec => sec.id === editingSelectedSectorId);
+        if (target) {
+          target.x = Math.round(x * 10) / 10;
+          target.y = Math.round(y * 10) / 10;
+          target.onMap = true;
+          saveState();
+          showToast(`Moved ${target.name.toUpperCase()}`, '#34d399');
+        }
+        editingSelectedSectorId = null;
+        renderMapView();
+      });
+
+      // Add sector modal
+      document.getElementById('addSectorBtn').addEventListener('click', () => {
+        document.getElementById('newSectorName').value = '';
+        renderNewSectorPalette();
+        document.getElementById('addSectorModal').classList.remove('hidden');
+      });
+      const closeAdd = () => document.getElementById('addSectorModal').classList.add('hidden');
+      document.getElementById('closeAddSectorBtn').addEventListener('click', closeAdd);
+      document.getElementById('cancelAddSectorBtn').addEventListener('click', closeAdd);
+      document.getElementById('confirmAddSectorBtn').addEventListener('click', () => {
+        const raw = document.getElementById('newSectorName').value.trim().toLowerCase();
+        if (!raw) return;
+        const id = raw.replace(/\s+/g, '-');
+        if (sectors.some(s => s.id === id)) {
+          showToast('Sector already exists', '#fbbf24');
+          return;
+        }
+        sectors.push({ id, name: raw, color: newSectorColor, x: 52, y: 30, onMap: true });
+        saveState();
+        closeAdd();
+        renderMapView();
+        showToast(`Added ${raw}`, '#34d399');
+      });
+
+      // Sector logger controls
+      document.getElementById('btnX').addEventListener('click', () => recordTap('x'));
+      document.getElementById('btnT').addEventListener('click', () => recordTap('t'));
+      document.getElementById('btnG').addEventListener('click', () => recordTap('g'));
+      document.getElementById('undoTapBtn').addEventListener('click', () => {
+        if (attemptTaps.length > 0) {
+          attemptTaps.pop();
+          renderSectorView();
+        }
+      });
+      document.getElementById('resetAttemptBtn').addEventListener('click', () => {
+        if (attemptTaps.length === 0) return;
+        attemptTaps = [];
+        renderSectorView();
+        showToast('Attempt cleared', '#94a3b8');
+      });
+
+      // Toast undo after T / G save
+      document.getElementById('toastUndoBtn').addEventListener('click', () => {
+        if (lastSavedId === null) return;
+        logs = logs.filter(r => r.id !== lastSavedId);
+        lastSavedId = null;
+        saveState();
+        document.getElementById('toast').style.opacity = '0';
+        if (currentSectorId) renderSectorView();
+        showToast('Saved route undone', '#fbbf24');
+      });
+
+      // Log filters & export
+      ['filterDate', 'filterSector', 'filterTop'].forEach(id => {
+        document.getElementById(id).addEventListener('change', renderLogView);
+      });
+      document.getElementById('copyTsvBtn').addEventListener('click', copyForSheets);
+      document.getElementById('exportQuickBtn').addEventListener('click', () => {
+        copyForSheets();
+        switchView('log');
+      });
+      document.getElementById('downloadCsvBtn').addEventListener('click', downloadCsv);
+
+      document.getElementById('restoreSampleBtn').addEventListener('click', () => {
+        openConfirm('Restore original sheet?', 'This will reset the log back to the 26 routes you pasted from Google Sheets.', () => {
+          logs = [...INITIAL_LOGS];
+          sectors = [...INITIAL_SECTORS];
+          saveState();
+          renderLogView();
+          showToast('Restored original data', '#34d399');
+        });
+      });
+
+      // Confirm modal
+      document.getElementById('confirmCancelBtn').addEventListener('click', closeConfirm);
+      document.getElementById('confirmOkBtn').addEventListener('click', () => {
+        if (pendingConfirmAction) pendingConfirmAction();
+        closeConfirm();
+      });
+
+      // Google Sheets Sync Modal listeners
+      const syncModal = document.getElementById('syncModal');
+      document.getElementById('openSyncBtn').addEventListener('click', () => {
+        document.getElementById('sheetUrlInput').value = sheetWebAppUrl;
+        updateSyncUI();
+        syncModal.classList.remove('hidden');
+      });
+      document.getElementById('closeSyncModalBtn').addEventListener('click', () => syncModal.classList.add('hidden'));
+      document.getElementById('saveSyncUrlBtn').addEventListener('click', () => {
+        const val = document.getElementById('sheetUrlInput').value.trim();
+        sheetWebAppUrl = val;
+        saveState();
+        updateSyncUI();
+        showToast(val ? 'Google Sheet sync enabled!' : 'Sync disconnected', val ? '#34d399' : '#94a3b8');
+      });
+      document.getElementById('pullFromSheetBtn').addEventListener('click', pullFromSheet);
+      document.getElementById('pushPendingBtn').addEventListener('click', retryPendingSync);
+      document.getElementById('copyAppsScriptBtn').addEventListener('click', () => {
+        const fallback = () => {
+          const ta = document.createElement('textarea');
+          ta.value = APPS_SCRIPT_CODE;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          try { document.execCommand('copy'); showToast('Apps Script copied!', '#34d399'); }
+          catch (e) { showToast('Copy failed', '#fb7185'); }
+          document.body.removeChild(ta);
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(APPS_SCRIPT_CODE).then(() => showToast('Apps Script copied!', '#34d399')).catch(fallback);
+        } else {
+          fallback();
+        }
+      });
+
+      updateSyncUI();
+      switchView('map');
+    }
+
+    window.addEventListener('DOMContentLoaded', init);
+  </script>
+</body>
+</html>
